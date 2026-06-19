@@ -1,4 +1,4 @@
-export type CleanPreset = "blog" | "landing" | "hubdb";
+export type CleanPreset = "clean" | "blog" | "landing" | "email" | "hubdb";
 
 export type HtmlStats = {
   words: number;
@@ -24,6 +24,7 @@ const removeTags = new Set([
   "option",
   "svg",
   "canvas",
+  "xml",
 ]);
 
 const allowedTags = new Set([
@@ -53,6 +54,8 @@ const allowedTags = new Set([
   "pre",
   "hr",
 ]);
+
+const inlineTags = new Set(["strong", "em", "a", "code", "br", "img"]);
 
 const blockTags = new Set([
   "p",
@@ -91,6 +94,8 @@ export function cleanHtml(input: string, preset: CleanPreset = "blog") {
 
   let output = document.body.innerHTML.trim();
 
+  output = normalizeHeadings(output, preset);
+
   if (preset === "blog") {
     output = wrapTables(output);
   }
@@ -99,12 +104,16 @@ export function cleanHtml(input: string, preset: CleanPreset = "blog") {
     output = wrapTables(output);
 
     output = `
-<section class="hs-content-section">
-  <div class="hs-content-wrapper">
+<section class="content-section">
+  <div class="content-wrapper">
 ${indentHtml(formatHtml(output), 4)}
   </div>
 </section>
 `.trim();
+  }
+
+  if (preset === "email") {
+    output = removeUnsupportedEmailMarkup(output);
   }
 
   if (preset === "hubdb") {
@@ -136,6 +145,75 @@ export function analyzeHtml(html: string): HtmlStats {
     images: document.body.querySelectorAll("img").length,
     tables: document.body.querySelectorAll("table").length,
   };
+}
+
+export type FaqItem = {
+  question: string;
+  answer: string;
+};
+
+export function extractFaqItems(html: string): FaqItem[] {
+  if (typeof window === "undefined" || !html.trim()) {
+    return [];
+  }
+
+  const parser = new window.DOMParser();
+  const document = parser.parseFromString(html, "text/html");
+  const questions = Array.from(document.body.querySelectorAll("h2,h3"))
+    .map((heading) => {
+      const question = heading.textContent?.trim() ?? "";
+
+      if (!question || !question.endsWith("?")) {
+        return null;
+      }
+
+      const answerParts: string[] = [];
+      let sibling = heading.nextElementSibling;
+
+      while (sibling && !/^H[2-3]$/.test(sibling.tagName)) {
+        const text = sibling.textContent?.trim();
+
+        if (text) {
+          answerParts.push(text);
+        }
+
+        sibling = sibling.nextElementSibling;
+      }
+
+      const answer = answerParts.join(" ").replace(/\s+/g, " ").trim();
+
+      if (!answer) {
+        return null;
+      }
+
+      return { question, answer };
+    })
+    .filter((item): item is FaqItem => Boolean(item));
+
+  return questions.slice(0, 8);
+}
+
+export function createFaqSchema(items: FaqItem[]) {
+  if (items.length === 0) {
+    return "";
+  }
+
+  return JSON.stringify(
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: items.map((item) => ({
+        "@type": "Question",
+        name: item.question,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: item.answer,
+        },
+      })),
+    },
+    null,
+    2
+  );
 }
 
 export function plainTextToHtml(text: string) {
@@ -184,10 +262,18 @@ function prepareInput(input: string) {
   }
 
   return trimmed
+    .replace(/<!\[if[\s\S]*?<!\[endif\]>/gi, "")
+    .replace(/<!--\[if[\s\S]*?<!\[endif\]-->/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<o:p>\s*<\/o:p>/gi, "")
     .replace(/<\/?o:p[^>]*>/gi, "")
+    .replace(/<\/?st1:[^>]*>/gi, "")
+    .replace(/<\/?w:[^>]*>/gi, "")
+    .replace(/\sclass=(["']?)Mso[a-zA-Z0-9_-]*\1/gi, "")
     .replace(/\s*mso-[^:]+:[^;"']+;?/gi, "")
+    .replace(/\s*margin(?:-[^:]+)?:[^;"']+;?/gi, "")
+    .replace(/\s*font(?:-[^:]+)?:[^;"']+;?/gi, "")
+    .replace(/\s*line-height:[^;"']+;?/gi, "")
     .replace(/&nbsp;/gi, " ");
 }
 
@@ -215,9 +301,23 @@ function sanitizeTree(root: HTMLElement) {
       currentElement = replaceTag(currentElement, "em");
     }
 
+    if (originalTag === "u") {
+      currentElement = replaceTag(currentElement, "em");
+    }
+
     const tag = currentElement.tagName.toLowerCase();
 
-    if (tag === "div") {
+    if (tag === "h1") {
+      currentElement = replaceTag(currentElement, "h2");
+    }
+
+    if (tag === "h5" || tag === "h6") {
+      currentElement = replaceTag(currentElement, "h4");
+    }
+
+    const nextTag = currentElement.tagName.toLowerCase();
+
+    if (nextTag === "div") {
       if (hasBlockChild(currentElement)) {
         unwrapElement(currentElement);
         continue;
@@ -263,6 +363,10 @@ function cleanAttributes(element: HTMLElement) {
 
     if (title) {
       element.setAttribute("title", title.trim());
+    }
+
+    if (/^https?:\/\//i.test(href)) {
+      element.setAttribute("rel", "noopener");
     }
   }
 
@@ -376,18 +480,72 @@ function removeEmptyElements(root: HTMLElement) {
 }
 
 function wrapTables(html: string) {
-  return html
-    .replace(/<table>/g, '<div class="hs-table-wrapper"><table>')
-    .replace(/<\/table>/g, "</table></div>");
+  if (typeof window === "undefined" || !html.trim()) {
+    return html;
+  }
+
+  const parser = new window.DOMParser();
+  const document = parser.parseFromString(html, "text/html");
+
+  for (const table of Array.from(document.body.querySelectorAll("table"))) {
+    if (table.parentElement?.classList.contains("hs-table-wrapper")) {
+      continue;
+    }
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "hs-table-wrapper";
+    table.replaceWith(wrapper);
+    wrapper.appendChild(table);
+  }
+
+  return document.body.innerHTML;
 }
 
 function removeLayoutWrappers(html: string) {
   return html
     .replace(/<section[^>]*>/g, "")
     .replace(/<\/section>/g, "")
-    .replace(/<div class="hs-content-wrapper">/g, "")
+    .replace(/<div class="(?:hs-)?content-wrapper">/g, "")
     .replace(/<div class="hs-table-wrapper">/g, "")
     .replace(/<\/div>/g, "");
+}
+
+function removeUnsupportedEmailMarkup(html: string) {
+  if (typeof window === "undefined" || !html.trim()) {
+    return html;
+  }
+
+  const parser = new window.DOMParser();
+  const document = parser.parseFromString(html, "text/html");
+
+  for (const element of Array.from(document.body.querySelectorAll("img,pre,code,hr"))) {
+    element.remove();
+  }
+
+  for (const table of Array.from(document.body.querySelectorAll("table"))) {
+    unwrapElement(table as HTMLElement);
+  }
+
+  return document.body.innerHTML;
+}
+
+function normalizeHeadings(html: string, preset: CleanPreset) {
+  if (typeof window === "undefined" || !html.trim()) {
+    return html;
+  }
+
+  const parser = new window.DOMParser();
+  const document = parser.parseFromString(html, "text/html");
+
+  for (const heading of Array.from(document.body.querySelectorAll("h1"))) {
+    replaceTag(heading as HTMLElement, preset === "clean" ? "h1" : "h2");
+  }
+
+  for (const heading of Array.from(document.body.querySelectorAll("h5,h6"))) {
+    replaceTag(heading as HTMLElement, "h4");
+  }
+
+  return document.body.innerHTML;
 }
 
 function formatHtml(html: string) {
@@ -414,11 +572,13 @@ function formatHtml(html: string) {
 
     formatted.push(`${" ".repeat(indent)}${line}`);
 
+    const tagName = line.match(/^<\/?([a-z0-9-]+)/i)?.[1]?.toLowerCase();
     const isOpeningTag = /^<[^/!][^>]*>$/.test(line);
     const hasClosingTagOnSameLine = /<\/[^>]+>$/.test(line);
     const isVoidTag = /^<(br|hr|img)\b/i.test(line);
+    const isInlineTag = tagName ? inlineTags.has(tagName) : false;
 
-    if (isOpeningTag && !hasClosingTagOnSameLine && !isVoidTag) {
+    if (isOpeningTag && !hasClosingTagOnSameLine && !isVoidTag && !isInlineTag) {
       indent += 2;
     }
   }

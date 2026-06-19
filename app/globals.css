@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 * {
@@ -14,7 +14,7 @@ html {
 
 body {
   margin: 0;
-  background: #020617;
+  background: #f8fafc;
 }
 
 button {
@@ -28,5 +28,5 @@ button:disabled {
 
 [contenteditable="true"]:empty::before {
   content: "Paste messy Word, Google Docs, Notion, ChatGPT, or webpage content here...";
-  color: #64748b;
+  color: #94a3b8;
 }
