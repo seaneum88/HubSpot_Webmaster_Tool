@@ -80,17 +80,6 @@ const outputTabs: Array<{
   },
 ];
 
-type AiEnhancement = {
-  improvedHtml: string;
-  metaTitle: string;
-  metaDescription: string;
-  faqItems: Array<{
-    question: string;
-    answer: string;
-  }>;
-  warnings: string[];
-};
-
 const subscribe = () => {
   return () => {};
 };
@@ -102,9 +91,6 @@ export function CleanHtmlTool() {
   const [activeTab, setActiveTab] = useState<OutputTab>("blog");
   const [previewSize, setPreviewSize] = useState<"desktop" | "mobile">("desktop");
   const [copyStatus, setCopyStatus] = useState("Copy");
-  const [aiResult, setAiResult] = useState<AiEnhancement | null>(null);
-  const [isEnhancing, setIsEnhancing] = useState(false);
-  const [aiError, setAiError] = useState("");
 
   const isClient = useSyncExternalStore(
     subscribe,
@@ -236,7 +222,6 @@ export function CleanHtmlTool() {
   function handleEditorInput() {
     const nextHtml = editorRef.current?.innerHTML ?? "";
     setInputHtml(nextHtml);
-    clearAiEnhancement();
   }
 
   function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -248,7 +233,6 @@ export function CleanHtmlTool() {
     const nextHtml = html || plainTextToHtml(text);
 
     setInputHtml(nextHtml);
-    clearAiEnhancement();
 
     if (editorRef.current) {
       editorRef.current.innerHTML = nextHtml;
@@ -288,56 +272,8 @@ export function CleanHtmlTool() {
     URL.revokeObjectURL(url);
   }
 
-  function clearAiEnhancement() {
-    setAiResult(null);
-    setAiError("");
-  }
-
-  async function handleAiEnhance() {
-    const htmlToEnhance = outputs.blog;
-
-    if (!htmlToEnhance.trim()) {
-      setAiError("Add some content before using AI Enhance.");
-      return;
-    }
-
-    setIsEnhancing(true);
-    setAiError("");
-
-    try {
-      const response = await fetch("/api/ai-enhance", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          html: htmlToEnhance,
-        }),
-      });
-
-      const data: unknown = await response.json();
-
-      if (!response.ok) {
-        throw new Error(getApiErrorMessage(data));
-      }
-
-      if (!isAiEnhancement(data)) {
-        throw new Error("AI enhancement returned an unexpected response.");
-      }
-
-      setAiResult(data);
-    } catch (error) {
-      setAiError(
-        error instanceof Error ? error.message : "AI enhancement failed."
-      );
-    } finally {
-      setIsEnhancing(false);
-    }
-  }
-
   function handleResetSample() {
     setInputHtml(sampleInput);
-    clearAiEnhancement();
 
     if (editorRef.current) {
       editorRef.current.innerHTML = sampleInput;
@@ -346,7 +282,6 @@ export function CleanHtmlTool() {
 
   function handleClear() {
     setInputHtml("");
-    clearAiEnhancement();
 
     if (editorRef.current) {
       editorRef.current.innerHTML = "";
@@ -425,14 +360,6 @@ export function CleanHtmlTool() {
               {copyStatus}
             </button>
 
-            <button
-              type="button"
-              onClick={handleAiEnhance}
-              disabled={isEnhancing || !outputs.blog.trim()}
-              className="rounded-md bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isEnhancing ? "Enhancing..." : "AI Enhance"}
-            </button>
           </div>
         </div>
 
@@ -513,82 +440,9 @@ export function CleanHtmlTool() {
             </div>
           </div>
 
-          {aiError && (
-            <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-              {aiError}
-            </div>
-          )}
-
-          {aiResult && <AiEnhancementPanel result={aiResult} />}
         </div>
       </div>
     </section>
-  );
-}
-
-function AiEnhancementPanel({ result }: { result: AiEnhancement }) {
-  return (
-    <div className="min-w-0 space-y-5 rounded-md border border-violet-200 bg-violet-50 p-5">
-      <div>
-        <h3 className="text-sm font-semibold text-violet-950">SEO title</h3>
-        <p className="mt-2 text-sm leading-6 text-slate-700">
-          {result.metaTitle || "No SEO title returned."}
-        </p>
-      </div>
-
-      <div>
-        <h3 className="text-sm font-semibold text-violet-950">
-          Meta description
-        </h3>
-        <p className="mt-2 text-sm leading-6 text-slate-700">
-          {result.metaDescription || "No meta description returned."}
-        </p>
-      </div>
-
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold text-violet-950">
-          Improved HTML
-        </h3>
-
-        <pre className="mt-2 max-h-64 max-w-full overflow-auto rounded-md bg-slate-950 p-4 text-xs leading-6 text-violet-100">
-          <code>{result.improvedHtml || "No improved HTML returned."}</code>
-        </pre>
-      </div>
-
-      {result.faqItems.length > 0 && (
-        <div>
-          <h3 className="text-sm font-semibold text-violet-950">
-            Suggested FAQs
-          </h3>
-
-          <div className="mt-3 space-y-3">
-            {result.faqItems.map((item, index) => (
-              <div
-                key={`${item.question}-${index}`}
-                className="rounded-md border border-violet-100 bg-white p-4"
-              >
-                <p className="font-medium text-slate-950">{item.question}</p>
-                <p className="mt-2 text-sm leading-6 text-slate-600">
-                  {item.answer}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {result.warnings.length > 0 && (
-        <div>
-          <h3 className="text-sm font-semibold text-amber-800">Warnings</h3>
-
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700">
-            {result.warnings.map((warning, index) => (
-              <li key={`${warning}-${index}`}>{warning}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -598,42 +452,5 @@ function Stat({ label, value }: { label: string; value: number }) {
       <div className="text-lg font-bold text-slate-950">{value}</div>
       <div className="mt-1 text-slate-500">{label}</div>
     </div>
-  );
-}
-
-function getApiErrorMessage(data: unknown) {
-  if (
-    typeof data === "object" &&
-    data !== null &&
-    "error" in data &&
-    typeof data.error === "string"
-  ) {
-    return data.error;
-  }
-
-  return "AI enhancement failed.";
-}
-
-function isAiEnhancement(value: unknown): value is AiEnhancement {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const candidate = value as Partial<AiEnhancement>;
-
-  return (
-    typeof candidate.improvedHtml === "string" &&
-    typeof candidate.metaTitle === "string" &&
-    typeof candidate.metaDescription === "string" &&
-    Array.isArray(candidate.faqItems) &&
-    candidate.faqItems.every(
-      (item) =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof item.question === "string" &&
-        typeof item.answer === "string"
-    ) &&
-    Array.isArray(candidate.warnings) &&
-    candidate.warnings.every((warning) => typeof warning === "string")
   );
 }
